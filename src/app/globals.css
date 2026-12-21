@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+body {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: #F8FAFC;
+  color: #0F172A;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* প্রফেশনাল হালকা ওঠা ও ক্লিক ফিল অ্যানিমেশন */
+.pro-lift {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, background-color 0.2s ease;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pro-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px -6px rgba(29, 97, 231, 0.18);
+}
+
+.pro-lift:active {
+  transform: translateY(0px) scale(0.96);
+}
+
+/* কার্ডের জন্য প্রিমিয়াম এলিভেশন */
+.card-elevate {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
+}
+
+.card-elevate:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 28px -10px rgba(15, 23, 42, 0.12);
+}
+
+.card-elevate:active {
+  transform: scale(0.985);
+}
+
+/* স্ক্রলবার হাইড (মোবাইল ক্যাটাগরি ট্যাবের জন্য) */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+

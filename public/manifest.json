@@ -1,0 +1,24 @@
+{
+  "name": "BashaKhuji — Find Home, Mess & Flat in BD",
+  "short_name": "BashaKhuji",
+  "description": "100% Free Organic Reach for House Rent, Mess, Sublet, and Buy & Sell across Bangladesh.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F1F5FB",
+  "theme_color": "#1D61E7",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
