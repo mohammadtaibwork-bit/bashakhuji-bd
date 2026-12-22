@@ -81,7 +81,6 @@ export default function OrganicPropertyCard({
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState("Fake / Scam Listing");
   const [reportNote, setReportNote] = useState("");
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     const savedLike = localStorage.getItem(`bk_like_${currentUser}_${propId}`) === "true";
@@ -99,6 +98,7 @@ export default function OrganicPropertyCard({
     const av = property.owner_avatar || localStorage.getItem(`bk_avatar_${ownerName}`);
     if (av) setOwnerAvatar(av);
   }, [propId, currentUser, ownerName, property.owner_avatar]);
+
   const persistComments = (updated: CardComment[]) => {
     setComments(updated);
     if (typeof window !== "undefined") {
@@ -431,6 +431,15 @@ export default function OrganicPropertyCard({
           </div>
         </div>
         <div className="px-3.5 sm:px-4 pb-2.5 space-y-1">
+          {(property.status === "Rented" || property.status === "Sold") && (
+            <span
+              className={`inline-block text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full mb-1 ${
+                property.status === "Rented" ? "bg-amber-500" : "bg-rose-600"
+              }`}
+            >
+              {property.status}
+            </span>
+          )}
           <h3 className="text-sm sm:text-base font-extrabold text-slate-900 leading-snug">
             {property.title}
           </h3>
@@ -683,7 +692,6 @@ export default function OrganicPropertyCard({
           </motion.button>
         </div>
       </motion.article>
-
       <motion.article
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
@@ -700,9 +708,23 @@ export default function OrganicPropertyCard({
             </div>
           )}
 
-          <span className="absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1 bg-emerald-500/95 text-white text-[10px] font-extrabold px-2.5 py-1 rounded-full shadow-xs">
+          <span
+            className={`absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1 text-white text-[10px] font-extrabold px-2.5 py-1 rounded-full shadow-xs ${
+              property.status === "Rented"
+                ? "bg-amber-500/95"
+                : property.status === "Sold"
+                ? "bg-rose-600/95"
+                : "bg-emerald-500/95"
+            }`}
+          >
             <CheckCircle2 className="w-3 h-3" />
-            {property.is_verified ? "Verified" : property.category || "Rent"}
+            {property.status === "Rented"
+              ? "Rented"
+              : property.status === "Sold"
+              ? "Sold"
+              : property.is_verified
+              ? "Verified"
+              : property.category || "Rent"}
           </span>
 
           <motion.button
@@ -804,7 +826,6 @@ export default function OrganicPropertyCard({
                 </motion.button>
               )}
             </div>
-
             <motion.button
               type="button"
               whileHover={{ scale: 1.05, x: 2 }}
@@ -822,6 +843,7 @@ export default function OrganicPropertyCard({
           </div>
         </div>
       </motion.article>
+
       <AnimatePresence>
         {commentModalOpen && (
           <div
@@ -967,7 +989,6 @@ export default function OrganicPropertyCard({
           </div>
         )}
       </AnimatePresence>
-
       <AnimatePresence>
         {reportModalOpen && (
           <div

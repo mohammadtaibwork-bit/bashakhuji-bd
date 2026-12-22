@@ -509,6 +509,7 @@ export default function MainDashboard({
     const liveTimer = setInterval(syncLiveStatusAndNotifs, 15000);
     return () => clearInterval(liveTimer);
   }, [currentUser]);
+
   useEffect(() => {
     const checkMessages = async () => {
       try {
@@ -566,6 +567,7 @@ export default function MainDashboard({
       sqft: Number(newPost.sqft) || 850,
       images: validImages,
       video_url: newPost.video_url || "",
+      status: "Available",
       is_verified: false,
     };
 
@@ -592,6 +594,37 @@ export default function MainDashboard({
     }
     setActiveNav("home");
   };
+
+  const handleUpdatePostStatus = async (id: string, status: "Available" | "Sold" | "Rented") => {
+    const strId = String(id);
+    setProperties((prev) => {
+      const updated = prev.map((p) => (String(p.id) === strId ? { ...p, status } : p));
+      if (typeof window !== "undefined") {
+        try {
+          const lightCache = updated.slice(0, 6).map((item) => ({
+            ...item,
+            images: Array.isArray(item.images) ? item.images.slice(0, 1) : [],
+          }));
+          localStorage.setItem("bk_cached_feed_v1", JSON.stringify(lightCache));
+        } catch {}
+      }
+      return updated;
+    });
+
+    showToast(`Listing marked as ${status}!`);
+
+    try {
+      await fetch("/api/db", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_property_status",
+          payload: { id: strId, status },
+        }),
+      });
+    } catch {}
+  };
+
   const handleTrackGPS = () => {
     if ("geolocation" in navigator) {
       navigator.geolocation.getCurrentPosition(
@@ -679,9 +712,10 @@ export default function MainDashboard({
     shares: 0,
     reports: 0,
     isNew: true,
-    status: "Available",
+    status: p.status || "Available",
     privacy: "Public",
   }));
+
   const cleanSearchQ = searchQuery.trim().toLowerCase();
   const matchedUsers =
     cleanSearchQ.length > 0
@@ -754,6 +788,7 @@ export default function MainDashboard({
       action: () => setActiveNav("more"),
     },
   ];
+
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden lg:overscroll-none w-full overflow-x-clip bg-[#F1F5FB] text-slate-900 flex flex-col pb-24 lg:pb-0">
       <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 lg:px-7 h-16 shrink-0 flex items-center justify-between gap-4 shadow-2xs">
@@ -768,6 +803,7 @@ export default function MainDashboard({
             <p className="text-[10px] font-semibold text-slate-500 mt-0.5">Find Home &amp; Mess</p>
           </div>
         </div>
+
         <div className="hidden md:block relative flex-1 max-w-2xl">
           <div className="flex items-center bg-[#F4F7FB] rounded-full px-4 py-2 border border-slate-200/70 focus-within:border-[#1D61E7] focus-within:bg-white transition-all shadow-2xs">
             <Search className="w-4 h-4 text-slate-400 mr-2.5" />
@@ -833,6 +869,7 @@ export default function MainDashboard({
             </div>
           )}
         </div>
+
         <div className="flex items-center gap-2.5">
           {isAdminUser && (
             <motion.button
@@ -970,6 +1007,7 @@ export default function MainDashboard({
           </div>
         </div>
       </header>
+
       <div className="w-full px-3 sm:px-4 lg:px-7 py-4 sm:py-5 lg:py-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start lg:flex-1 lg:h-[calc(100vh-4rem)] lg:overflow-hidden">
         <aside className="hidden lg:flex lg:col-span-3 xl:col-span-2 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:py-5 flex-col justify-between space-y-4">
           <div className="bg-white rounded-3xl border border-slate-200/80 p-3.5 shadow-2xs space-y-1">
@@ -1049,6 +1087,7 @@ export default function MainDashboard({
             </p>
           </div>
         </aside>
+
         <main className={activeNav === "home" ? "lg:col-span-6 xl:col-span-7 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:py-5 lg:pr-1 space-y-4 min-w-0" : "lg:col-span-9 xl:col-span-10 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:py-5 min-w-0"}>
           {activeNav === "messages" && (
             <ChatPageView
@@ -1102,7 +1141,7 @@ export default function MainDashboard({
                   });
                 }
               }}
-              onUpdatePostStatus={() => showToast("Listing status updated!")}
+              onUpdatePostStatus={handleUpdatePostStatus}
               onUpdatePostPrivacy={() => showToast("Privacy updated!")}
               onDeletePost={(id) => {
                 setProperties((prev) => prev.filter((p) => String(p.id) !== id));
@@ -1132,6 +1171,7 @@ export default function MainDashboard({
               showToast={showToast}
             />
           )}
+
           {activeNav === "settings" && (
             <SettingsView
               userName={currentUser}
@@ -1188,6 +1228,7 @@ export default function MainDashboard({
               showToast={showToast}
             />
           )}
+
           {activeNav === "home" && (
             <>
               <div className="relative md:hidden">
@@ -1255,7 +1296,9 @@ export default function MainDashboard({
                   </div>
                 )}
               </div>
+
               <HeroBanner onExplore={() => setIsFilterOpen(true)} />
+
               <div className="bg-white rounded-3xl border border-slate-200/80 p-3.5 sm:p-4 shadow-2xs space-y-3">
                 <div className="flex items-center gap-2.5">
                   <div
@@ -1341,6 +1384,7 @@ export default function MainDashboard({
                   </motion.button>
                 ))}
               </div>
+
               {loading ? (
                 <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
                   {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -1474,6 +1518,8 @@ export default function MainDashboard({
             </>
           )}
         </main>
+
+
         {activeNav === "home" && (
           <aside className="hidden lg:flex lg:col-span-3 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:py-5 lg:pr-1 flex-col space-y-4">
             <div className="bg-white rounded-3xl border border-slate-200/80 p-5 space-y-4 shadow-2xs">
@@ -1561,6 +1607,8 @@ export default function MainDashboard({
                 Apply Filters <ArrowRight className="w-3.5 h-3.5" />
               </motion.button>
             </div>
+
+
             <div className="bg-white rounded-3xl border border-slate-200/80 p-5 space-y-3 shadow-2xs">
               <div className="flex items-center justify-between">
                 <h4 className="font-extrabold text-sm text-slate-900 flex items-center gap-1.5">
@@ -1619,6 +1667,7 @@ export default function MainDashboard({
                 })}
               </div>
             </div>
+
             <div className="bg-white rounded-3xl border border-slate-200/80 p-5 space-y-3 shadow-2xs">
               <div className="flex items-center justify-between">
                 <h4 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
@@ -1693,6 +1742,8 @@ export default function MainDashboard({
           </aside>
         )}
       </div>
+
+
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 px-3 py-2 flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
         <motion.button whileTap={{ scale: 0.88 }} onClick={handleResetFilters} className={`flex flex-col items-center gap-0.5 text-[10px] font-bold ${activeNav === "home" ? "text-[#1D61E7]" : "text-slate-500"}`}>
           <Home className="w-5 h-5" />
@@ -1774,6 +1825,7 @@ export default function MainDashboard({
         onClose={() => setRouteProperty(null)}
         property={routeProperty}
       />
+
       <AdminStudioModal
         open={isAdminStudioOpen}
         heroSlides={heroSlides}

@@ -18,9 +18,10 @@ import {
   Search,
   User,
   MessageSquare,
-  ExternalLink,
   MoreVertical,
   Trash2,
+  Play,
+  Pause,
 } from "lucide-react";
 import { PropertyPost } from "./FeedEngine";
 import {
@@ -48,6 +49,223 @@ interface ChatPageProps {
   onOpenUserProfile: (ownerName: string, ownerPhone: string) => void;
 }
 
+const memoryChatVault = new Map<string, ChatMsg[]>();
+
+const saveLargeChatToIndexedDB = (key: string, msgs: ChatMsg[]) => {
+  memoryChatVault.set(key, msgs);
+  if (typeof window === "undefined" || !window.indexedDB) return;
+  try {
+    const req = indexedDB.open("bk_chat_vault_db", 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains("threads")) {
+        req.result.createObjectStore("threads");
+      }
+    };
+    req.onsuccess = () => {
+      try {
+        const tx = req.result.transaction("threads", "readwrite");
+        tx.objectStore("threads").put(msgs, key);
+      } catch {}
+    };
+  } catch {}
+};
+
+const loadLargeChatFromIndexedDB = (key: string): Promise<ChatMsg[] | null> => {
+  if (memoryChatVault.has(key)) {
+    return Promise.resolve(memoryChatVault.get(key) || null);
+  }
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || !window.indexedDB) {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open("bk_chat_vault_db", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("threads")) {
+          req.result.createObjectStore("threads");
+        }
+      };
+      req.onsuccess = () => {
+        try {
+          const tx = req.result.transaction("threads", "readonly");
+          const getReq = tx.objectStore("threads").get(key);
+          getReq.onsuccess = () => {
+            const val = getReq.result;
+            if (Array.isArray(val)) {
+              memoryChatVault.set(key, val);
+              resolve(val);
+            } else {
+              resolve(null);
+            }
+          };
+          getReq.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+};
+const VoiceMessageBubble: React.FC<{
+  content: string;
+  isMe: boolean;
+}> = ({ content, isMe }) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [durationStr, setDurationStr] = useState("0:00");
+
+  const isPlayable =
+    content.startsWith("data:audio") ||
+    content.startsWith("http") ||
+    content.startsWith("blob:");
+
+  useEffect(() => {
+    if (!isPlayable) {
+      const match = content.match(/\(([^)]+)\)/);
+      setDurationStr(match ? match[1] : "Voice");
+    }
+  }, [content, isPlayable]);
+
+  const handleLoadedMetadata = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.duration === Infinity) {
+      audio.currentTime = 1e101;
+      audio.ontimeupdate = () => {
+        audio.ontimeupdate = null;
+        audio.currentTime = 0;
+        if (isFinite(audio.duration) && audio.duration > 0) {
+          const mins = Math.floor(audio.duration / 60);
+          const secs = Math.floor(audio.duration % 60);
+          setDurationStr(`${mins}:${String(secs).padStart(2, "0")}`);
+        }
+      };
+    } else if (isFinite(audio.duration) && audio.duration > 0) {
+      const mins = Math.floor(audio.duration / 60);
+      const secs = Math.floor(audio.duration % 60);
+      setDurationStr(`${mins}:${String(secs).padStart(2, "0")}`);
+    }
+  };
+
+  const togglePlay = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const audio = audioRef.current;
+    if (!isPlayable || !audio) return;
+
+    if (playing) {
+      audio.pause();
+      setPlaying(false);
+    } else {
+      try {
+        audio.muted = false;
+        audio.volume = 1.0;
+        if (audio.ended || (isFinite(audio.duration) && audio.currentTime >= audio.duration)) {
+          audio.currentTime = 0;
+        }
+        await audio.play();
+        setPlaying(true);
+      } catch {
+        setPlaying(false);
+      }
+    }
+  };
+  const bars = [
+    26, 45, 72, 92, 58, 38, 84, 96, 64, 42, 78, 90, 52, 34, 88, 95, 68, 46, 80, 62, 40, 74, 48, 28,
+  ];
+
+  return (
+    <div className="flex items-center gap-2.5 py-0.5 min-w-[195px] sm:min-w-[225px]">
+      {isPlayable && (
+        <audio
+          ref={audioRef}
+          src={content}
+          preload="metadata"
+          playsInline
+          onLoadedMetadata={handleLoadedMetadata}
+          onTimeUpdate={() => {
+            const audio = audioRef.current;
+            if (audio && isFinite(audio.duration) && audio.duration > 0) {
+              setProgress((audio.currentTime / audio.duration) * 100);
+            }
+          }}
+          onEnded={() => {
+            setPlaying(false);
+            setProgress(0);
+          }}
+          className="hidden"
+        />
+      )}
+
+      <button
+        type="button"
+        onClick={togglePlay}
+        disabled={!isPlayable}
+        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-90 ${
+          isMe
+            ? "bg-white text-[#1D61E7] shadow-xs"
+            : "bg-[#1D61E7] text-white shadow-xs"
+        } ${!isPlayable ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+      >
+        {playing ? (
+          <Pause className="w-3.5 h-3.5 fill-current" />
+        ) : (
+          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+        )}
+      </button>
+
+      <div className="flex-1 flex items-center gap-[2.5px] h-7">
+        {bars.map((h, i) => {
+          const barPercent = ((i + 1) / bars.length) * 100;
+          const active = playing && barPercent <= progress;
+          return (
+            <motion.span
+              key={i}
+              animate={
+                playing
+                  ? {
+                      scaleY: [1, i % 2 === 0 ? 1.25 : 0.72, 1],
+                    }
+                  : { scaleY: 1 }
+              }
+              transition={
+                playing
+                  ? {
+                      repeat: Infinity,
+                      duration: 0.45 + (i % 4) * 0.08,
+                      ease: "easeInOut",
+                    }
+                  : { duration: 0.2 }
+              }
+              style={{ height: `${h}%` }}
+              className={`flex-1 rounded-full transition-colors duration-150 ${
+                isMe
+                  ? active
+                    ? "bg-white"
+                    : "bg-white/45"
+                  : active
+                  ? "bg-[#1D61E7]"
+                  : "bg-slate-300"
+              }`}
+            />
+          );
+        })}
+      </div>
+
+      <span
+        className={`text-[10px] font-bold tabular-nums shrink-0 ${
+          isMe ? "text-blue-100" : "text-slate-500"
+        }`}
+      >
+        {durationStr}
+      </span>
+    </div>
+  );
+};
 export const ChatPageView: React.FC<ChatPageProps> = ({
   currentUserName,
   initialPartnerName,
@@ -57,7 +275,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
   onViewListing,
   onOpenUserProfile,
 }) => {
-  const [selectedPartner, setSelectedPartner] = useState<string>(initialPartnerName);
+  const [selectedPartner, setSelectedPartner] = useState<string>(initialPartnerName || "");
   const [peopleSearch, setPeopleSearch] = useState("");
   const [registeredUsers, setRegisteredUsers] = useState<
     { user_name: string; avatar_img?: string; avatar_url?: string }[]
@@ -70,19 +288,51 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
     }
     return [];
   });
-  const [hiddenPartners, setHiddenPartners] = useState<string[]>([]);
+  const [hiddenPartners, setHiddenPartners] = useState<string[]>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem(`bk_deleted_chats_${currentUserName}`);
+        if (saved) return JSON.parse(saved);
+      } catch {}
+    }
+    return [];
+  });
   const [openMenuFor, setOpenMenuFor] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [waveLevels, setWaveLevels] = useState<number[]>(() => Array(28).fill(18));
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceAudioCtxRef = useRef<AudioContext | null>(null);
+  const waveAnimFrameRef = useRef<number | null>(null);
+  const recordTimerRef = useRef<any>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const shouldSendVoiceRef = useRef<boolean>(true);
 
   const [callState, setCallState] = useState<"idle" | "calling" | "incoming" | "connected">("idle");
   const [callPeerName, setCallPeerName] = useState<string>("");
   const [isMuted, setIsMuted] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
 
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
-  const [allUserThreads, setAllUserThreads] = useState<any[]>([]);
+  const [messages, setMessages] = useState<ChatMsg[]>(() => {
+    if (initialPartnerName) {
+      return memoryChatVault.get(`${currentUserName}_${initialPartnerName}`) || [];
+    }
+    return [];
+  });
+  const [allUserThreads, setAllUserThreads] = useState<any[]>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const cached = localStorage.getItem(`bk_fast_threads_${currentUserName}`);
+        if (cached) return JSON.parse(cached);
+      } catch {}
+    }
+    return [];
+  });
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const prevMsgCountRef = useRef<number>(0);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -93,6 +343,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
   callStateRef.current = callState;
   const callPeerRef = useRef(callPeerName);
   callPeerRef.current = callPeerName;
+
   const stopRingtone = useCallback(() => {
     if (ringIntervalRef.current) {
       clearInterval(ringIntervalRef.current);
@@ -331,6 +582,15 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
       const json = await res.json();
       const rows = json.data || [];
       setAllUserThreads(rows);
+      if (typeof window !== "undefined") {
+        try {
+          const lightThreads = rows.slice(-40).map((r: any) => ({
+            ...r,
+            content: r.msg_type === "voice" || r.msg_type === "photos" ? "" : r.content,
+          }));
+          localStorage.setItem(`bk_fast_threads_${currentUserName}`, JSON.stringify(lightThreads));
+        } catch {}
+      }
       const incoming = rows.filter((m: any) => m.receiver_name === currentUserName);
       if (typeof window !== "undefined") {
         localStorage.setItem(`bk_msg_read_count_${currentUserName}`, String(incoming.length));
@@ -339,15 +599,23 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
   }, [currentUserName]);
 
   useEffect(() => {
-    if (initialPartnerName) {
+    if (initialPartnerName && !initialPartnerName.toLowerCase().startsWith("prop_")) {
       setSelectedPartner(initialPartnerName);
-      setHiddenPartners((prev) => prev.filter((x) => x !== initialPartnerName));
+      setHiddenPartners((prev) => {
+        const updated = prev.filter((x) => x !== initialPartnerName);
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem(`bk_deleted_chats_${currentUserName}`, JSON.stringify(updated));
+          } catch {}
+        }
+        return updated;
+      });
     }
-  }, [initialPartnerName]);
+  }, [initialPartnerName, currentUserName]);
 
   useEffect(() => {
     syncAllIncomingAsRead();
-    const threadPoll = setInterval(syncAllIncomingAsRead, 3000);
+    const threadPoll = setInterval(syncAllIncomingAsRead, 4000);
     return () => clearInterval(threadPoll);
   }, [syncAllIncomingAsRead]);
 
@@ -363,14 +631,31 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
       });
     };
     syncUsers();
-    const interval = setInterval(syncUsers, 4000);
+    const interval = setInterval(syncUsers, 5000);
     return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
     if (!selectedPartner) {
       setMessages([]);
+      prevMsgCountRef.current = 0;
       return;
+    }
+
+    let isMounted = true;
+    const vaultKey = `${currentUserName}_${selectedPartner}`;
+    prevMsgCountRef.current = 0;
+
+    // ০ মিলিসেকেন্ডে মেমোরি বা IndexedDB থেকে পুরনো সব মেসেজ ও বড় অডিও লোড
+    const instantMem = memoryChatVault.get(vaultKey);
+    if (instantMem && instantMem.length > 0) {
+      setMessages(instantMem);
+    } else {
+      loadLargeChatFromIndexedDB(vaultKey).then((cachedMsgs) => {
+        if (isMounted && cachedMsgs && cachedMsgs.length > 0) {
+          setMessages((prev) => (prev.length > 0 ? prev : cachedMsgs));
+        }
+      });
     }
 
     const markActiveRead = () => {
@@ -397,6 +682,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
       })
         .then((r) => r.json())
         .then((json) => {
+          if (!isMounted) return;
           const rows = json.data;
           if (!Array.isArray(rows)) return;
           const hasUnreadFromPartner = rows.some(
@@ -420,7 +706,21 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
           setMessages((prev) => {
             const pendingUnsynced = prev.filter((m) => m.from === "me" && !m.isSynced);
             if (formatted.length === 0 && pendingUnsynced.length > 0) return prev;
-            return formatted;
+            const merged = [...formatted, ...pendingUnsynced];
+
+            // কোনো নতুন পরিবর্তন না হলে রেন্ডার স্কিপ করে স্ক্রল পজিশন স্থির রাখা
+            if (
+              prev.length === merged.length &&
+              prev.length > 0 &&
+              prev[prev.length - 1].id === merged[merged.length - 1].id &&
+              prev[prev.length - 1].isRead === merged[merged.length - 1].isRead &&
+              prev[prev.length - 1].isSynced === merged[merged.length - 1].isSynced
+            ) {
+              return prev;
+            }
+
+            saveLargeChatToIndexedDB(vaultKey, merged);
+            return merged;
           });
           syncAllIncomingAsRead();
         })
@@ -428,13 +728,51 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
     };
 
     loadChat();
-    const poll = setInterval(loadChat, 2500);
-    return () => clearInterval(poll);
+    const poll = setInterval(loadChat, 4500);
+
+    // Supabase Realtime WebSocket ব্রডকাস্ট: ০.০৫ সেকেন্ডে ইনস্ট্যান্ট ডেলিভারি
+    const roomName = `bk_live_chat_${[currentUserName, selectedPartner].sort().join("_")}`;
+    const liveRoom = supabase
+      .channel(roomName)
+      .on("broadcast", { event: "instant_msg" }, ({ payload }) => {
+        if (!isMounted || !payload || payload.from === currentUserName) return;
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === payload.id)) return prev;
+          const next: ChatMsg[] = [
+            ...prev,
+            {
+              id: payload.id,
+              from: "other",
+              type: payload.type || "text",
+              text: payload.text,
+              time: payload.time || "Just now",
+              isRead: true,
+              isSynced: true,
+            },
+          ];
+          saveLargeChatToIndexedDB(vaultKey, next);
+          return next;
+        });
+        markActiveRead();
+      })
+      .subscribe();
+
+    return () => {
+      isMounted = false;
+      clearInterval(poll);
+      supabase.removeChannel(liveRoom);
+    };
   }, [currentUserName, selectedPartner, syncAllIncomingAsRead]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length > prevMsgCountRef.current) {
+      chatEndRef.current?.scrollIntoView({
+        behavior: prevMsgCountRef.current === 0 ? "auto" : "smooth",
+      });
+    }
+    prevMsgCountRef.current = messages.length;
   }, [messages.length]);
+
   const directoryPeople = useMemo(() => {
     const map = new Map<
       string,
@@ -451,8 +789,10 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
     const q = peopleSearch.trim().toLowerCase();
 
     registeredUsers.forEach((u) => {
+      if (!u.user_name || u.user_name === currentUserName) return;
+      if (u.user_name.toLowerCase().startsWith("prop_")) return;
       const isHidden = !q && hiddenPartners.includes(u.user_name);
-      if (u.user_name && u.user_name !== currentUserName && !isHidden) {
+      if (!isHidden) {
         map.set(u.user_name, {
           name: u.user_name,
           phone: "01700-000000",
@@ -465,8 +805,10 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
     });
 
     allPosts.forEach((p) => {
+      if (!p.ownerName || p.ownerName === currentUserName) return;
+      if (p.ownerName.toLowerCase().startsWith("prop_")) return;
       const isHidden = !q && hiddenPartners.includes(p.ownerName);
-      if (p.ownerName && p.ownerName !== currentUserName && !isHidden) {
+      if (!isHidden) {
         const prev = map.get(p.ownerName);
         map.set(p.ownerName, {
           name: p.ownerName,
@@ -482,6 +824,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
     allUserThreads.forEach((m: any) => {
       const other = m.sender_name === currentUserName ? m.receiver_name : m.sender_name;
       if (!other || other === currentUserName) return;
+      if (other.toLowerCase().startsWith("prop_")) return;
       const isHidden = !q && hiddenPartners.includes(other);
       if (isHidden) return;
 
@@ -519,7 +862,6 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
 
     return list.filter((person) => person.name.toLowerCase().includes(q));
   }, [registeredUsers, allPosts, allUserThreads, currentUserName, peopleSearch, hiddenPartners, selectedPartner]);
-
   const partnerInfo = useMemo(() => {
     const ownerPost = allPosts.find((p) => p.ownerName === selectedPartner);
     const contextProp =
@@ -534,6 +876,28 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
   const nowTime = () =>
     new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+  const broadcastInstantMsg = async (msgObj: {
+    id: string;
+    type: "text" | "photos" | "pdf" | "voice";
+    text: string;
+    time: string;
+  }) => {
+    if (!selectedPartner) return;
+    try {
+      const roomName = `bk_live_chat_${[currentUserName, selectedPartner].sort().join("_")}`;
+      const ch = supabase.channel(roomName);
+      await ch.subscribe();
+      await ch.send({
+        type: "broadcast",
+        event: "instant_msg",
+        payload: { from: currentUserName, ...msgObj },
+      });
+      setTimeout(() => {
+        supabase.removeChannel(ch);
+      }, 1500);
+    } catch {}
+  };
+
   const sendDirectToDb = async (msgPayload: Record<string, any>) => {
     try {
       const res = await fetch("/api/db", {
@@ -541,6 +905,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "send_message", payload: msgPayload }),
       });
+      if (!res.ok) return null;
       const json = await res.json();
       return json.data || null;
     } catch {
@@ -550,7 +915,18 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
 
   const handleDeleteConversation = async (partnerName: string) => {
     setOpenMenuFor(null);
-    setHiddenPartners((prev) => [...prev, partnerName]);
+    const vaultKey = `${currentUserName}_${partnerName}`;
+    memoryChatVault.delete(vaultKey);
+    saveLargeChatToIndexedDB(vaultKey, []);
+    setHiddenPartners((prev) => {
+      const updated = Array.from(new Set([...prev, partnerName]));
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem(`bk_deleted_chats_${currentUserName}`, JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
     if (selectedPartner === partnerName) {
       setSelectedPartner("");
       setMessages([]);
@@ -568,7 +944,12 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
   };
 
   const handleDeleteSingleMessage = async (msgId: string) => {
-    setMessages((prev) => prev.filter((m) => m.id !== msgId));
+    const vaultKey = `${currentUserName}_${selectedPartner}`;
+    setMessages((prev) => {
+      const next = prev.filter((m) => m.id !== msgId);
+      saveLargeChatToIndexedDB(vaultKey, next);
+      return next;
+    });
     try {
       await fetch("/api/db", {
         method: "POST",
@@ -586,22 +967,36 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
     if (!text.trim() || !selectedPartner) return;
     const content = text.trim();
     const tempId = `temp_${Date.now()}`;
+    const timeStr = nowTime();
+    const vaultKey = `${currentUserName}_${selectedPartner}`;
     setText("");
-    setMessages((prev) => [
-      ...prev,
-      { id: tempId, from: "me", type: "text", text: content, time: nowTime(), isRead: false, isSynced: false },
-    ]);
+
+    setMessages((prev) => {
+      const next: ChatMsg[] = [
+        ...prev,
+        { id: tempId, from: "me", type: "text", text: content, time: timeStr, isRead: false, isSynced: false },
+      ];
+      saveLargeChatToIndexedDB(vaultKey, next);
+      return next;
+    });
+
+    broadcastInstantMsg({ id: tempId, type: "text", text: content, time: timeStr });
+
     const saved = await sendDirectToDb({
       sender_name: currentUserName,
       receiver_name: selectedPartner,
-      property_title: partnerInfo.property?.title || "",
+      property_title: "",
       msg_type: "text",
       content,
     });
     if (saved?.id) {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === tempId ? { ...m, id: String(saved.id), isSynced: true } : m))
-      );
+      setMessages((prev) => {
+        const next = prev.map((m) =>
+          m.id === tempId ? { ...m, id: String(saved.id), isSynced: true } : m
+        );
+        saveLargeChatToIndexedDB(vaultKey, next);
+        return next;
+      });
       syncAllIncomingAsRead();
     }
   };
@@ -609,6 +1004,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
   const handleFileAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedPartner) return;
+    const vaultKey = `${currentUserName}_${selectedPartner}`;
 
     if (file.type.startsWith("image/")) {
       const reader = new FileReader();
@@ -625,18 +1021,24 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
             const tempId = `temp_${Date.now()}`;
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: tempId,
-                from: "me",
-                type: "photos",
-                text: dataUrl,
-                time: nowTime(),
-                isRead: false,
-                isSynced: false,
-              },
-            ]);
+            const timeStr = nowTime();
+            setMessages((prev) => {
+              const next: ChatMsg[] = [
+                ...prev,
+                {
+                  id: tempId,
+                  from: "me",
+                  type: "photos",
+                  text: dataUrl,
+                  time: timeStr,
+                  isRead: false,
+                  isSynced: false,
+                },
+              ];
+              saveLargeChatToIndexedDB(vaultKey, next);
+              return next;
+            });
+            broadcastInstantMsg({ id: tempId, type: "photos", text: dataUrl, time: timeStr });
             const saved = await sendDirectToDb({
               sender_name: currentUserName,
               receiver_name: selectedPartner,
@@ -644,9 +1046,13 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
               content: dataUrl,
             });
             if (saved?.id) {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === tempId ? { ...m, id: String(saved.id), isSynced: true } : m))
-              );
+              setMessages((prev) => {
+                const next = prev.map((m) =>
+                  m.id === tempId ? { ...m, id: String(saved.id), isSynced: true } : m
+                );
+                saveLargeChatToIndexedDB(vaultKey, next);
+                return next;
+              });
               syncAllIncomingAsRead();
             }
           }
@@ -656,10 +1062,16 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
       reader.readAsDataURL(file);
     } else {
       const tempId = `temp_${Date.now()}`;
-      setMessages((prev) => [
-        ...prev,
-        { id: tempId, from: "me", type: "pdf", text: file.name, time: nowTime(), isRead: false, isSynced: false },
-      ]);
+      const timeStr = nowTime();
+      setMessages((prev) => {
+        const next: ChatMsg[] = [
+          ...prev,
+          { id: tempId, from: "me", type: "pdf", text: file.name, time: timeStr, isRead: false, isSynced: false },
+        ];
+        saveLargeChatToIndexedDB(vaultKey, next);
+        return next;
+      });
+      broadcastInstantMsg({ id: tempId, type: "pdf", text: file.name, time: timeStr });
       const saved = await sendDirectToDb({
         sender_name: currentUserName,
         receiver_name: selectedPartner,
@@ -667,44 +1079,212 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
         content: file.name,
       });
       if (saved?.id) {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? { ...m, id: String(saved.id), isSynced: true } : m))
-        );
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.id === tempId ? { ...m, id: String(saved.id), isSynced: true } : m
+          );
+          saveLargeChatToIndexedDB(vaultKey, next);
+          return next;
+        });
         syncAllIncomingAsRead();
       }
     }
   };
-
-  const toggleVoice = async () => {
-    if (!selectedPartner) return;
-    if (!recording) {
-      setRecording(true);
-    } else {
-      setRecording(false);
-      const label = "Voice Note (0:09 sec)";
-      const tempId = `temp_${Date.now()}`;
-      setMessages((prev) => [
-        ...prev,
-        { id: tempId, from: "me", type: "voice", text: label, time: nowTime(), isRead: false, isSynced: false },
-      ]);
-      const saved = await sendDirectToDb({
-        sender_name: currentUserName,
-        receiver_name: selectedPartner,
-        msg_type: "voice",
-        content: label,
-      });
-      if (saved?.id) {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? { ...m, id: String(saved.id), isSynced: true } : m))
-        );
-        syncAllIncomingAsRead();
-      }
+  const cleanupVoiceStream = useCallback(() => {
+    if (waveAnimFrameRef.current) {
+      cancelAnimationFrame(waveAnimFrameRef.current);
+      waveAnimFrameRef.current = null;
     }
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (voiceAudioCtxRef.current) {
+      voiceAudioCtxRef.current.close().catch(() => {});
+      voiceAudioCtxRef.current = null;
+    }
+    if (voiceStreamRef.current) {
+      voiceStreamRef.current.getTracks().forEach((t) => t.stop());
+      voiceStreamRef.current = null;
+    }
+    setWaveLevels(Array(28).fill(18));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupVoiceStream();
+    };
+  }, [cleanupVoiceStream]);
+
+  const startVoiceRecording = async () => {
+    if (!selectedPartner || recording) return;
+    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      alert("Audio recording is not supported in this browser or requires HTTPS.");
+      return;
+    }
+
+    try {
+      const rawStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = rawStream;
+      shouldSendVoiceRef.current = true;
+      audioChunksRef.current = [];
+
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+      voiceAudioCtxRef.current = audioCtx;
+
+      const source = audioCtx.createMediaStreamSource(rawStream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.45;
+      source.connect(analyser);
+
+      const timeData = new Uint8Array(analyser.fftSize);
+      let phase = 0;
+      const renderWave = () => {
+        if (!voiceAudioCtxRef.current) return;
+        analyser.getByteTimeDomainData(timeData);
+
+        let sumSquares = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const sample = (timeData[i] - 128) / 128;
+          sumSquares += sample * sample;
+        }
+        const rms = Math.sqrt(sumSquares / timeData.length);
+        phase += 0.24;
+
+        const nextBars = Array.from({ length: 28 }, (_, idx) => {
+          const envelope = Math.sin((idx / 27) * Math.PI);
+          const ripple = Math.abs(Math.sin(phase + idx * 0.45));
+          const idleHeight = 16 + Math.round(envelope * ripple * 36);
+          const voiceSpike = Math.round(rms * 680 * envelope * (0.55 + 0.45 * ripple));
+          return Math.min(100, Math.max(14, idleHeight + voiceSpike));
+        });
+
+        setWaveLevels(nextBars);
+        waveAnimFrameRef.current = requestAnimationFrame(renderWave);
+      };
+      renderWave();
+
+      const mimeCandidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+      ];
+      const supportedMime =
+        typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported
+          ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || ""
+          : "";
+
+      // ১২ kbps অপাস বিটরেটে ১০-২০ মিনিটের অডিওও খুব হালকা ও ক্রিস্টাল ক্লিয়ার থাকে
+      const recorder = supportedMime
+        ? new MediaRecorder(rawStream, { mimeType: supportedMime, audioBitsPerSecond: 12000 })
+        : new MediaRecorder(rawStream);
+
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          audioChunksRef.current.push(e.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || supportedMime || "audio/webm";
+        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        cleanupVoiceStream();
+
+        if (!shouldSendVoiceRef.current || blob.size === 0) return;
+
+        const vaultKey = `${currentUserName}_${selectedPartner}`;
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const dataUrl = reader.result as string;
+          if (!dataUrl) return;
+          const tempId = `temp_${Date.now()}`;
+          const timeStr = nowTime();
+
+          setMessages((prev) => {
+            const next: ChatMsg[] = [
+              ...prev,
+              {
+                id: tempId,
+                from: "me",
+                type: "voice",
+                text: dataUrl,
+                time: timeStr,
+                isRead: false,
+                isSynced: false,
+              },
+            ];
+            saveLargeChatToIndexedDB(vaultKey, next);
+            return next;
+          });
+
+          broadcastInstantMsg({ id: tempId, type: "voice", text: dataUrl, time: timeStr });
+
+          const saved = await sendDirectToDb({
+            sender_name: currentUserName,
+            receiver_name: selectedPartner,
+            msg_type: "voice",
+            content: dataUrl,
+          });
+          if (saved?.id) {
+            setMessages((prev) => {
+              const next = prev.map((m) =>
+                m.id === tempId ? { ...m, id: String(saved.id), isSynced: true } : m
+              );
+              saveLargeChatToIndexedDB(vaultKey, next);
+              return next;
+            });
+            syncAllIncomingAsRead();
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      recorder.start(250);
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      cleanupVoiceStream();
+      setRecording(false);
+      alert("Microphone permission denied or unavailable. Please allow microphone access.");
+    }
+  };
+
+  const stopAndSendVoice = () => {
+    shouldSendVoiceRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupVoiceStream();
+    }
+    setRecording(false);
+    setRecordSeconds(0);
+  };
+
+  const cancelVoiceRecording = () => {
+    shouldSendVoiceRef.current = false;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupVoiceStream();
+    }
+    setRecording(false);
+    setRecordSeconds(0);
   };
   return (
     <div
       onClick={() => setOpenMenuFor(null)}
-      className="relative bg-white rounded-3xl border border-slate-200/90 shadow-2xs overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[75vh] lg:h-[calc(100vh-6.8rem)]"
+      className="relative bg-white rounded-3xl border border-slate-200/90 shadow-2xs overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-11.5rem)] sm:h-[calc(100dvh-10.8rem)] lg:h-[calc(100vh-6.8rem)]"
     >
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
@@ -753,9 +1333,9 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
       <div
         className={`${
           selectedPartner ? "hidden lg:flex" : "flex"
-        } lg:col-span-4 border-r border-slate-200/80 flex-col bg-white h-full`}
+        } lg:col-span-4 border-r border-slate-200/80 flex-col bg-white h-full min-h-0 overflow-hidden`}
       >
-        <div className="p-4 border-b border-slate-100 space-y-3">
+        <div className="p-4 border-b border-slate-100 space-y-3 shrink-0">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-extrabold text-slate-900">Messages</h2>
             <span className="text-[11px] font-bold text-[#1D61E7] bg-blue-50 px-2.5 py-0.5 rounded-full">
@@ -776,8 +1356,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
             />
           </div>
         </div>
-
-        <div className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+        <div className="flex-1 min-h-0 p-2.5 space-y-1 overflow-y-auto overscroll-contain">
           {directoryPeople.length === 0 ? (
             <p className="text-xs text-slate-500 text-center py-10">
               No other members found yet. Search any member name here!
@@ -793,7 +1372,15 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
                 <div
                   key={person.name}
                   onClick={() => {
-                    setHiddenPartners((prev) => prev.filter((x) => x !== person.name));
+                    setHiddenPartners((prev) => {
+                      const updated = prev.filter((x) => x !== person.name);
+                      if (typeof window !== "undefined") {
+                        try {
+                          localStorage.setItem(`bk_deleted_chats_${currentUserName}`, JSON.stringify(updated));
+                        } catch {}
+                      }
+                      return updated;
+                    });
                     setPeopleSearch("");
                     setSelectedPartner(person.name);
                   }}
@@ -860,9 +1447,10 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
                     <div className="relative" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
-                        onClick={() =>
-                          setOpenMenuFor((prev) => (prev === person.name ? null : person.name))
-                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuFor((prev) => (prev === person.name ? null : person.name));
+                        }}
                         className={`p-1.5 rounded-full cursor-pointer transition-colors ${
                           active
                             ? "hover:bg-white/20 text-white"
@@ -879,11 +1467,15 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
                             animate={{ opacity: 1, scale: 1, y: 0 }}
                             exit={{ opacity: 0, scale: 0.92, y: -4 }}
                             transition={{ duration: 0.14 }}
+                            onClick={(e) => e.stopPropagation()}
                             className="absolute right-0 mt-1 w-36 bg-white rounded-xl shadow-xl border border-slate-200 p-1 z-50"
                           >
                             <button
                               type="button"
-                              onClick={() => handleDeleteConversation(person.name)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteConversation(person.name);
+                              }}
                               className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-extrabold text-red-600 hover:bg-red-50 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -903,7 +1495,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
       <div
         className={`${
           !selectedPartner ? "hidden lg:flex" : "flex"
-        } lg:col-span-8 flex-col h-full bg-[#F8FAFC]`}
+        } lg:col-span-8 flex-col h-full min-h-0 overflow-hidden bg-[#F8FAFC]`}
       >
         {!selectedPartner ? (
           <div className="flex-1 flex flex-col items-center justify-center p-10 text-center space-y-3">
@@ -917,7 +1509,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
           </div>
         ) : (
           <>
-            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-white">
+            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-white shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
@@ -966,35 +1558,8 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
               </div>
             </div>
 
-            {partnerInfo.property && (
-              <div className="px-4 sm:px-6 py-2 bg-blue-50/80 border-b border-blue-100 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src={partnerInfo.property.image}
-                    alt="Listing"
-                    className="w-8 h-8 rounded-lg object-cover shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-bold text-slate-900 truncate">
-                      {partnerInfo.property.title}
-                    </p>
-                    <p className="text-[10px] font-extrabold text-[#1D61E7]">
-                      ৳{partnerInfo.property.price} {partnerInfo.property.period}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onViewListing(partnerInfo.property!)}
-                  className="text-[11px] font-bold text-[#1D61E7] flex items-center gap-1 shrink-0 cursor-pointer hover:underline"
-                >
-                  View Post <ExternalLink className="w-3 h-3" />
-                </button>
-              </div>
-            )}
-
             {callState === "calling" && (
-              <div className="bg-blue-600 text-white px-4 py-2 text-xs font-bold flex items-center justify-between">
+              <div className="bg-blue-600 text-white px-4 py-2 text-xs font-bold flex items-center justify-between shrink-0">
                 <span className="flex items-center gap-2">
                   <PhoneCall className="w-4 h-4 animate-bounce" /> Ringing {callPeerName}...
                 </span>
@@ -1009,7 +1574,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
             )}
 
             {callState === "connected" && (
-              <div className="bg-emerald-600 text-white px-4 py-2 text-xs font-bold flex items-center justify-between">
+              <div className="bg-emerald-600 text-white px-4 py-2 text-xs font-bold flex items-center justify-between shrink-0">
                 <span className="flex items-center gap-2">
                   <PhoneCall className="w-4 h-4 animate-pulse" /> Live Audio Call with{" "}
                   {callPeerName}...
@@ -1030,7 +1595,7 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
                 </div>
               </div>
             )}
-            <div className="flex-1 p-4 sm:p-6 space-y-3 overflow-y-auto">
+            <div className="flex-1 min-h-0 p-4 sm:p-6 space-y-3 overflow-y-auto overscroll-contain">
               {messages.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center py-10 space-y-1">
                   <p className="text-xs font-bold text-slate-600">
@@ -1056,10 +1621,13 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
                     "";
 
                   return messages.map((m, idx) => {
+                    const isVoice =
+                      m.type === "voice" || m.text.startsWith("data:audio");
                     const isImage =
-                      m.type === "photos" ||
-                      m.text.startsWith("data:image") ||
-                      m.text.startsWith("http");
+                      !isVoice &&
+                      (m.type === "photos" ||
+                        m.text.startsWith("data:image") ||
+                        m.text.startsWith("http"));
 
                     return (
                       <div key={m.id} className="space-y-1">
@@ -1094,6 +1662,8 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
                                 alt="Sent attachment"
                                 className="max-h-60 w-auto rounded-xl object-cover block"
                               />
+                            ) : isVoice ? (
+                              <VoiceMessageBubble content={m.text} isMe={m.from === "me"} />
                             ) : (
                               <p className="leading-relaxed flex items-center gap-1.5">
                                 {m.type === "pdf" && <FileText className="w-3.5 h-3.5 shrink-0" />}
@@ -1145,49 +1715,88 @@ export const ChatPageView: React.FC<ChatPageProps> = ({
               )}
               <div ref={chatEndRef} />
             </div>
+            {recording ? (
+              <div className="p-2.5 sm:p-4 bg-white border-t border-slate-200/80 flex items-center gap-2 w-full shrink-0">
+                <button
+                  type="button"
+                  onClick={cancelVoiceRecording}
+                  title="Delete Voice"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
 
-            <form
-              onSubmit={handleSendText}
-              className="p-2.5 sm:p-4 bg-white border-t border-slate-200/80 flex items-center gap-1.5 sm:gap-2 w-full"
-            >
-              <label
-                title="Send Photo"
-                className="p-2 sm:p-2.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-[#1D61E7] cursor-pointer transition-colors shrink-0"
+                <div className="flex-1 bg-[#1D61E7] text-white rounded-full px-3.5 sm:px-5 py-2 flex items-center justify-between gap-3 min-w-0 shadow-sm">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-white animate-ping" />
+                    <span className="text-xs font-extrabold tabular-nums tracking-wide">
+                      {Math.floor(recordSeconds / 60)}:
+                      {String(recordSeconds % 60).padStart(2, "0")}
+                    </span>
+                  </div>
+
+                  <div className="flex-1 flex items-center justify-center gap-[3px] sm:gap-[4px] h-7 overflow-hidden">
+                    {waveLevels.map((heightPercent, idx) => (
+                      <span
+                        key={idx}
+                        style={{ height: `${heightPercent}%` }}
+                        className="w-[3px] sm:w-[3.5px] bg-white rounded-full transition-all duration-75"
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <motion.button
+                  whileTap={{ scale: 0.92 }}
+                  type="button"
+                  onClick={stopAndSendVoice}
+                  title="Send Voice"
+                  className="w-9 h-9 sm:w-auto sm:px-5 sm:py-2.5 bg-[#1D61E7] hover:bg-blue-700 text-white rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shrink-0"
+                >
+                  <Send className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                  <span className="hidden sm:inline">Send</span>
+                </motion.button>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSendText}
+                className="p-2.5 sm:p-4 bg-white border-t border-slate-200/80 flex items-center gap-1.5 sm:gap-2 w-full shrink-0"
               >
-                <ImagePlus className="w-4 h-4" />
-                <input type="file" accept="image/*" onChange={handleFileAttach} className="hidden" />
-              </label>
+                <label
+                  title="Send Photo"
+                  className="p-2 sm:p-2.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-[#1D61E7] cursor-pointer transition-colors shrink-0"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  <input type="file" accept="image/*" onChange={handleFileAttach} className="hidden" />
+                </label>
 
-              <button
-                type="button"
-                onClick={toggleVoice}
-                title="Voice Note"
-                className={`p-2 sm:p-2.5 rounded-xl cursor-pointer shrink-0 ${
-                  recording
-                    ? "bg-red-100 text-red-600 animate-pulse"
-                    : "bg-slate-100 hover:bg-slate-200 text-slate-600"
-                }`}
-              >
-                <Mic className="w-4 h-4" />
-              </button>
+                <button
+                  type="button"
+                  onClick={startVoiceRecording}
+                  title="Record Voice Note"
+                  className="p-2 sm:p-2.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-[#1D61E7] cursor-pointer transition-colors shrink-0"
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
 
-              <input
-                type="text"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder={`Message ${selectedPartner}...`}
-                className="min-w-0 flex-1 bg-[#F1F5F9] rounded-xl px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm outline-none focus:bg-white border border-transparent focus:border-[#1D61E7]"
-              />
+                <input
+                  type="text"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder={`Message ${selectedPartner}...`}
+                  className="min-w-0 flex-1 bg-[#F1F5F9] rounded-xl px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm outline-none focus:bg-white border border-transparent focus:border-[#1D61E7]"
+                />
 
-              <motion.button
-                whileTap={{ scale: 0.94 }}
-                type="submit"
-                className="px-3 sm:px-5 py-2 sm:py-2.5 bg-[#1D61E7] hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Send</span>
-              </motion.button>
-            </form>
+                <motion.button
+                  whileTap={{ scale: 0.94 }}
+                  type="submit"
+                  className="px-3 sm:px-5 py-2 sm:py-2.5 bg-[#1D61E7] hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Send</span>
+                </motion.button>
+              </form>
+            )}
           </>
         )}
       </div>
