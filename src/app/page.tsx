@@ -33,12 +33,54 @@ export default function HomePage() {
     setStep("login");
   }, []);
 
+  const applyGoogleSession = useCallback((session: any) => {
+    if (!session?.user) return false;
+    const gEmail = session.user.email || "";
+    const gName =
+      session.user.user_metadata?.full_name ||
+      session.user.user_metadata?.name ||
+      (gEmail ? gEmail.split("@")[0] : "User");
+
+    const savedCats = localStorage.getItem("bk_session_cats");
+    const cats = savedCats ? JSON.parse(savedCats) : ["Rent", "House Find"];
+
+    setUserName(gName);
+    setUserEmail(gEmail);
+    setUserCategories(cats);
+
+    localStorage.setItem("bk_session_step", "home");
+    localStorage.setItem("bk_session_name", gName);
+    if (gEmail) localStorage.setItem("bk_session_email", gEmail);
+    localStorage.setItem("bk_session_cats", JSON.stringify(cats));
+
+    saveUserProfileMedia(gName, {
+      joined_date: new Date().toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }),
+    });
+
+    if (window.location.hash) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+
+    setStep("home");
+    return true;
+  }, []);
+
   useEffect(() => {
     const initSession = async () => {
       const params = new URLSearchParams(window.location.search);
       if (params.get("logout") === "1") {
         await performFullLogout();
         window.history.replaceState(null, "", "/");
+        setReady(true);
+        return;
+      }
+
+      const { data } = await supabase.auth.getSession();
+      if (data?.session && applyGoogleSession(data.session)) {
         setReady(true);
         return;
       }
@@ -60,7 +102,18 @@ export default function HomePage() {
     };
 
     initSession();
-  }, [performFullLogout]);
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_IN" && session) {
+        applyGoogleSession(session);
+        setReady(true);
+      }
+    });
+
+    return () => {
+      authListener.subscription.unsubscribe();
+    };
+  }, [performFullLogout, applyGoogleSession]);
 
   if (!ready) return null;
 
