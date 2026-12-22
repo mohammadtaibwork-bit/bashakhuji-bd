@@ -32,9 +32,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onBack, onLoginSuccess
 
   useEffect(() => {
     const checkGoogleSession = async () => {
-      const savedStep = typeof window !== "undefined" ? localStorage.getItem("bk_session_step") : null;
       const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-      if (savedStep === "login" || params?.get("logout") === "1") {
+      if (params?.get("logout") === "1") {
         await supabase.auth.signOut();
         return;
       }
@@ -109,6 +108,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onBack, onLoginSuccess
     setErrorMsg("");
     setGoogleLoading(true);
     try {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("bk_session_step");
+      }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
