@@ -77,7 +77,6 @@ export async function POST(req: Request) {
     }
 
     const { action, payload } = JSON.parse(rawBody);
-
     if (action === "heartbeat_online") {
       const user_name = sanitizeText(payload?.user_name, 80);
       if (!user_name) return NextResponse.json({ ok: false });
@@ -120,6 +119,7 @@ export async function POST(req: Request) {
 
       return NextResponse.json({ onlineUsers });
     }
+
     if (action === "push_remote_notification") {
       const to_user = sanitizeText(payload?.to_user, 80);
       const from_user = sanitizeText(payload?.from_user, 80);
@@ -202,7 +202,6 @@ export async function POST(req: Request) {
       }
       return NextResponse.json({ ok: true });
     }
-
     if (action === "save_site_media") {
       const { heroSlides = [], popularAreas = [] } = payload || {};
 
@@ -270,6 +269,7 @@ export async function POST(req: Request) {
 
       return NextResponse.json({ data: { heroSlides, popularAreas } });
     }
+
     if (action === "get_site_media") {
       const [{ data: banners }, { data: areas }] = await Promise.all([
         supabase
@@ -385,15 +385,58 @@ export async function POST(req: Request) {
         data: { profiles: cleanProfiles, owners: extraOwners },
       });
     }
+    if (action === "update_property_status") {
+      const propId = sanitizeText(String(payload?.id || ""), 100);
+      const status = sanitizeText(String(payload?.status || "Available"), 30);
+      if (!propId) return NextResponse.json({ error: "Invalid property ID" }, { status: 400 });
+
+      await supabase.from("properties").upsert(
+        [
+          {
+            id: `status_${propId}`,
+            owner_name: propId,
+            title: status,
+            description: "status",
+            category: "__SYSTEM_STATUS__",
+            property_type: "System",
+            price: 0,
+            division: "Dhaka",
+            district: "Dhaka",
+            thana: "Dhaka",
+            specific_area: "",
+            lat: 23.6943,
+            lng: 90.4357,
+            beds: 1,
+            baths: 1,
+            sqft: 500,
+            images: [],
+            is_verified: true,
+          },
+        ],
+        { onConflict: "id" }
+      );
+
+      return NextResponse.json({ data: { id: propId, status } });
+    }
+
     if (action === "get_property_by_id") {
       const propId = sanitizeText(String(payload?.id || ""), 100);
       if (!propId) return NextResponse.json({ data: null });
-      const { data } = await supabase
-        .from("properties")
-        .select("*")
-        .eq("id", propId)
-        .maybeSingle();
-      return NextResponse.json({ data: data || null });
+      const [{ data }, { data: statusRow }] = await Promise.all([
+        supabase
+          .from("properties")
+          .select("*")
+          .eq("id", propId)
+          .maybeSingle(),
+        supabase
+          .from("properties")
+          .select("title")
+          .eq("id", `status_${propId}`)
+          .maybeSingle(),
+      ]);
+      return NextResponse.json({
+        data: data ? { ...data, status: statusRow?.title || "Available" } : null,
+      });
     }
 
     if (action === "get_properties" || action === "get_posts") {
@@ -436,11 +479,26 @@ export async function POST(req: Request) {
         );
       }
 
-      const { data, error } = await query;
+      const [{ data, error }, { data: statusRows }] = await Promise.all([
+        query,
+        supabase
+          .from("properties")
+          .select("owner_name, title")
+          .eq("category", "__SYSTEM_STATUS__"),
+      ]);
+
       if (error) return NextResponse.json({ data: [], error: error.message });
+
+      const statusMap = new Map<string, string>();
+      (statusRows || []).forEach((s: any) => {
+        if (s.owner_name && s.title) {
+          statusMap.set(String(s.owner_name), s.title);
+        }
+      });
 
       const fullImagesList = (data || []).map((item: any) => ({
         ...item,
+        status: statusMap.get(String(item.id)) || "Available",
         images: Array.isArray(item.images) ? item.images.slice(0, 10) : [],
         totalImagesCount: Array.isArray(item.images) ? item.images.length : 0,
       }));
@@ -514,8 +572,9 @@ export async function POST(req: Request) {
         .from("profiles")
         .upsert({ user_name: cleanRow.owner_name }, { onConflict: "user_name" });
 
-      return NextResponse.json({ data });
+      return NextResponse.json({ data: { ...data, status: "Available" } });
     }
+
     if (action === "update_post") {
       const postId = sanitizeText(String(payload?.id || ""), 100);
       const requester = sanitizeText(payload?.user_name || payload?.owner_name || "", 80);
@@ -575,6 +634,7 @@ export async function POST(req: Request) {
       }
 
       await supabase.from("properties").delete().eq("id", postId);
+      await supabase.from("properties").delete().eq("id", `status_${postId}`);
       return NextResponse.json({ success: true });
     }
 
@@ -672,6 +732,7 @@ export async function POST(req: Request) {
 
       return NextResponse.json({ data: parsed });
     }
+
     if (action === "send_message") {
       const sender_name = sanitizeText(payload?.sender_name, 80);
       const receiver_name = sanitizeText(payload?.receiver_name, 80);
