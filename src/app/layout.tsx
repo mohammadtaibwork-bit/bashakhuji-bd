@@ -17,9 +17,46 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "BashaKhuji — Find Home, Mess & Flat in Bangladesh",
+  metadataBase: new URL("https://bashakhuji.xyz"),
+  title: {
+    default: "BashaKhuji — Find Home, Mess, Sublet & Flat Rent in Bangladesh",
+    template: "%s | BashaKhuji",
+  },
   description:
-    "Connect directly with verified house owners and tenants across Bangladesh with 100% free organic reach and zero broker fees.",
+    "Connect directly with verified house owners and tenants across Dhaka and Bangladesh. Find family flats, bachelor mess, and sublets with zero broker fees on BashaKhuji (বাসা খুঁজি).",
+  keywords: [
+    "BashaKhuji",
+    "basha vara",
+    "basha vara dhaka",
+    "flat rent in dhaka",
+    "mess rent bangladesh",
+    "bachelor mess dhaka",
+    "sublet rent dhaka",
+    "house rent bangladesh",
+    "বাসা ভাড়া",
+    "মেস ভাড়া",
+    "সাবলেট",
+  ],
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    title: "BashaKhuji — Find Home, Mess & Flat in Bangladesh",
+    description:
+      "Connect directly with verified house owners and tenants across Bangladesh with zero broker fees.",
+    url: "https://bashakhuji.xyz",
+    siteName: "BashaKhuji",
+    locale: "en_US",
+    type: "website",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+    },
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
